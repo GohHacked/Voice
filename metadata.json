@@ -1,0 +1,7 @@
+{
+  "name": "Nexus Voice",
+  "description": "A high-fidelity WebRTC voice calling application using IndexedDB for storage and Gemini Live API for AI assistance.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
