@@ -162,8 +162,12 @@ const App = () => {
         debug: 1,
         config: {
             iceServers: [
+                // Robust list of Google STUN servers to ensure connectivity across different networks
                 { urls: 'stun:stun.l.google.com:19302' },
                 { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' },
+                { urls: 'stun:stun3.l.google.com:19302' },
+                { urls: 'stun:stun4.l.google.com:19302' },
             ]
         }
       });
@@ -238,7 +242,14 @@ const App = () => {
       // Ensure AudioContext is active (user gesture catch-all)
       RingtoneManager.init();
       
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Request audio with echo cancellation for better call quality
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+          audio: { 
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+          } 
+      });
       localStreamRef.current = stream;
       setPermissionGranted(true);
       return stream;
@@ -293,6 +304,7 @@ const App = () => {
       connRef.current = call;
       
       call.on('stream', (remoteStream: MediaStream) => {
+        console.log("Received remote stream (outgoing call)");
         setupRemoteAudio(remoteStream);
         setStatus(CallStatus.CONNECTED);
         startTimer();
@@ -302,7 +314,8 @@ const App = () => {
         endCall();
       });
       
-      call.on('error', () => {
+      call.on('error', (err: any) => {
+        console.error("Call error:", err);
         alert("Connection failed");
         endCall();
       });
@@ -321,12 +334,19 @@ const App = () => {
     const stream = await getMedia();
     if (stream) {
       call.answer(stream); // Answer the call with an A/V stream.
+      
       call.on('stream', (remoteStream: MediaStream) => {
+        console.log("Received remote stream (incoming call)");
         setupRemoteAudio(remoteStream);
         setStatus(CallStatus.CONNECTED);
         startTimer();
       });
+      
       call.on('close', () => endCall());
+      call.on('error', (e: any) => {
+          console.error("Call error", e);
+          endCall();
+      });
     } else {
       endCall();
     }
@@ -334,9 +354,36 @@ const App = () => {
 
   const setupRemoteAudio = (stream: MediaStream) => {
     remoteStreamRef.current = stream;
+    
     if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = stream;
-      remoteAudioRef.current.play().catch(e => console.error("Audio play failed", e));
+      const audioEl = remoteAudioRef.current;
+      audioEl.srcObject = stream;
+      
+      // CRITICAL: Ensure property is set for iOS
+      audioEl.playsInline = true; 
+      
+      // Attempt playback with retry logic for autoplay policies
+      const attemptPlay = async () => {
+          try {
+              // Ensure we are not muted effectively
+              audioEl.volume = 1.0;
+              await audioEl.play();
+              console.log("Audio playback started successfully");
+          } catch (err) {
+              console.warn("Autoplay blocked, waiting for interaction or retrying...", err);
+              // Fallback: Add a one-time global click listener to resume audio
+              // This handles cases where the browser doesn't consider the "Answer" click sufficient
+              const resume = () => {
+                  audioEl.play();
+                  document.removeEventListener('click', resume);
+                  document.removeEventListener('touchstart', resume);
+              };
+              document.addEventListener('click', resume);
+              document.addEventListener('touchstart', resume);
+          }
+      };
+      
+      attemptPlay();
     }
   };
 
@@ -355,6 +402,10 @@ const App = () => {
     localStreamRef.current = null;
     remoteStreamRef.current = null;
     liveClientRef.current = null;
+
+    if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = null;
+    }
 
     if (timerRef.current) window.clearInterval(timerRef.current);
     
@@ -385,7 +436,18 @@ const App = () => {
 
   return (
     <div className="min-h-screen font-sans overflow-hidden flex flex-col relative">
-      <audio ref={remoteAudioRef} autoPlay className="hidden" />
+      {/* 
+         Hidden audio element for WebRTC stream. 
+         CRITICAL: Do NOT use display:none (className="hidden"). 
+         We use a special class to hide it visually but keep it in DOM layout for mobile browsers.
+      */}
+      <audio 
+        ref={remoteAudioRef} 
+        autoPlay 
+        playsInline 
+        controls={false}
+        className="invisible-audio" 
+      />
 
       {/* New Animated Background */}
       <Background />
